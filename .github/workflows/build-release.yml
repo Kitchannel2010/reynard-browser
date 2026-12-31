@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - '*'
+    branches:
+      - fix/attachment-keyboard
   workflow_dispatch:
     inputs:
       tag:
@@ -38,7 +40,7 @@ jobs:
     name: Build release packages
     needs: resolve-tag
     if: >-
-      ${{ !cancelled() && github.repository_owner == 'minh-ton' &&
+      ${{ !cancelled() && github.repository_owner == 'Kitchannel2010' &&
         (github.event_name == 'push' || needs.resolve-tag.result == 'success') }}
     uses: ./.github/workflows/build.yml
     with:
@@ -46,7 +48,7 @@ jobs:
 
   release:
     name: Prepare draft release
-    needs: build
+    needs: [resolve-tag, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -62,8 +64,10 @@ jobs:
       - name: Attach packages to draft release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
-          token: ${{ secrets.RELEASE_TOKEN }}
+          tag_name: ${{ github.event_name == 'push' && (github.ref_type == 'branch' && format('keyboard-fix-{0}', github.run_number) || github.ref_name) || inputs.tag }}
+          target_commitish: ${{ github.event_name == 'push' && github.sha || needs.resolve-tag.outputs.commit || github.sha }}
+          token: ${{ github.token }}
+          prerelease: true
           draft: true
           fail_on_unmatched_files: true
           files: |
