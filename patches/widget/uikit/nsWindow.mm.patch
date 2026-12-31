@@ -1139,9 +1139,9 @@ index c1c4c3deb341..52d5b0d36ae6 100644
 +      aAction.mCause == InputContextAction::CAUSE_KEY ||
 +      aAction.mCause == InputContextAction::CAUSE_UNKNOWN_DURING_KEYBOARD_INPUT;
 +  const bool allowsSoftwareKeyboard =
-+      aAction.UserMightRequestOpenVKB() ||
-+      (aAction.mFocusChange == InputContextAction::GOT_FOCUS &&
-+       focusFromPointerInput);
++      aAction.mCause != InputContextAction::CAUSE_UNKNOWN_DURING_NON_KEYBOARD_INPUT &&
++      (aAction.UserMightRequestOpenVKB() ||
++       (aAction.mFocusChange == InputContextAction::GOT_FOCUS && focusFromPointerInput));
 +
 +  mInputContext = aContext;
 +  if (mTextInputHandler) {
