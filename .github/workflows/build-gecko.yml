@@ -17,6 +17,13 @@ on:
         description: Last stage, which cannot save a checkpoint
         default: false
         type: boolean
+      package_standard_here:
+        description: Package Standard IPA and TrollStore on this runner
+        default: false
+        type: boolean
+      nightly:
+        default: false
+        type: boolean
     outputs:
       checkpoint:
         value: ${{ jobs.gecko.outputs.checkpoint }}
@@ -37,7 +44,8 @@ jobs:
       checkpoint: ${{ steps.checkpoint.outputs.key }}
       dist_ready: ${{ steps.dist.outcome == 'success' }}
     env:
-      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_ENABLED: ${{ inputs.package_standard_here && 'false' || 'true' }}
+      SCCACHE_CACHE_SIZE: 2G
       SCCACHE_GHA_VERSION: ${{ inputs.variant }}
       SCCACHE_IDLE_TIMEOUT: "0"
       GECKO_VARIANT: ${{ inputs.variant }}
@@ -78,7 +86,20 @@ jobs:
           targets: aarch64-apple-ios
 
       - name: Restore Gecko dependency cache
+        if: ${{ !inputs.package_standard_here }}
         uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.mozbuild
+          key: buildcache-gecko-deps-${{ inputs.variant }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('engine/release.txt') }}
+          restore-keys: |
+            buildcache-gecko-deps-${{ inputs.variant }}-${{ steps.rust.outputs.cachekey }}-
+
+      - name: Restore dependencies without writing a second large cache
+        if: ${{ inputs.package_standard_here }}
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -122,6 +143,9 @@ jobs:
           diff -u "$RUNNER_TEMP/gecko-checkpoint/environment" "$RUNNER_TEMP/gecko-environment"
           find engine/firefox -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           zstd -dc "$RUNNER_TEMP/gecko-checkpoint/firefox.tar.zst" | tar -xpf -
+          if [[ -f "$RUNNER_TEMP/gecko-checkpoint/toolchains.tar.zst" ]]; then
+            zstd -dc "$RUNNER_TEMP/gecko-checkpoint/toolchains.tar.zst" | tar -xpf - -C "$HOME"
+          fi
           rm -r "$RUNNER_TEMP/gecko-checkpoint"
 
       - name: Reconfigure restored Gecko and bootstrap missing toolchains
@@ -135,6 +159,9 @@ jobs:
           test -x "$HOME/.mozbuild/cbindgen/cbindgen"
           test -x "$HOME/.mozbuild/clang/bin/clang"
           test -x "$HOME/.mozbuild/clang/bin/clang++"
+          "$HOME/.mozbuild/cbindgen/cbindgen" --version
+          "$HOME/.mozbuild/clang/bin/clang" --version
+          "$HOME/.mozbuild/clang/bin/clang++" --version
 
       - name: Compile Gecko
         id: compile
@@ -151,7 +178,14 @@ jobs:
           cp "$RUNNER_TEMP/gecko-environment" "$RUNNER_TEMP/gecko-checkpoint/environment"
           COPYFILE_DISABLE=1 tar --format pax --exclude engine/firefox/.git -cf - engine/firefox \
             | zstd -3 -T0 -o "$RUNNER_TEMP/gecko-checkpoint/firefox.tar.zst"
-          rm -rf engine/firefox/obj-aarch64-apple-ios
+          # Preserve bootstrapped tools with the object directory, so a
+          # dependency-cache eviction cannot break a subsequent stage.
+          if [[ -d "$HOME/.mozbuild" ]]; then
+            COPYFILE_DISABLE=1 tar --format pax -C "$HOME" \
+              --exclude .mozbuild/cache --exclude .mozbuild/srcdirs \
+              --exclude .mozbuild/telemetry -cf - .mozbuild \
+              | zstd -3 -T0 -o "$RUNNER_TEMP/gecko-checkpoint/toolchains.tar.zst"
+          fi
           echo "key=gecko-checkpoint-$GITHUB_RUN_ID-$GECKO_VARIANT-$JOB_STARTED" >> "$GITHUB_OUTPUT"
 
       - name: Save Gecko checkpoint
@@ -161,8 +195,17 @@ jobs:
           path: ${{ runner.temp }}/gecko-checkpoint
           key: ${{ steps.checkpoint.outputs.key }}
 
+      - name: Verify checkpoint is available before handing off
+        if: ${{ steps.checkpoint.outputs.key != '' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gecko-checkpoint
+          key: ${{ steps.checkpoint.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
       - name: Archive Gecko dist
-        if: ${{ steps.compile.outputs.timed_out != 'true' }}
+        if: ${{ !inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
         run: |
           tar -chf "$RUNNER_TEMP/gecko-dist.tar" \
             engine/firefox/obj-aarch64-apple-ios/dist/bin \
@@ -171,8 +214,62 @@ jobs:
 
       - name: Save Gecko dist
         id: dist
-        if: ${{ steps.compile.outputs.timed_out != 'true' }}
+        if: ${{ !inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/gecko-dist.tar
           key: gecko-dist-${{ github.run_id }}-${{ inputs.variant }}
+
+      - name: Verify saved Gecko dist
+        if: ${{ !inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/gecko-dist.tar
+          key: gecko-dist-${{ github.run_id }}-${{ inputs.variant }}
+          lookup-only: true
+          fail-on-cache-miss: true
+
+      - name: Verify completed Gecko build
+        if: ${{ inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        run: |
+          test -d engine/firefox/obj-aarch64-apple-ios/dist/bin
+          test -d engine/firefox/obj-aarch64-apple-ios/dist/include
+          ls -lh engine/firefox/obj-aarch64-apple-ios/dist/bin
+
+      - name: Compile app dependencies on the same runner
+        if: ${{ inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        run: ./tools/development/build-deps.sh
+
+      - name: Install ldid
+        if: ${{ inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        run: brew install ldid
+
+      - name: Build Reynard archive directly from compiled Gecko
+        if: ${{ inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        run: ./tools/release/build-app.sh --no-signing ${{ inputs.nightly && '--nightly' || '' }}
+
+      - name: Create Standard IPA and TrollStore TIPA
+        if: ${{ inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        run: |
+          ./tools/release/create-ipa.sh --trollstore
+          test -s dist/Reynard-TrollStore.tipa
+          ./tools/release/create-ipa.sh
+          test -s dist/Reynard.ipa
+
+      - name: Upload Reynard-TrollStore.tipa
+        if: ${{ inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reynard-TrollStore.tipa
+          path: dist/Reynard-TrollStore.tipa
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload Reynard.ipa
+        if: ${{ inputs.package_standard_here && steps.compile.outputs.timed_out != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reynard.ipa
+          path: dist/Reynard.ipa
+          if-no-files-found: error
+          overwrite: true
