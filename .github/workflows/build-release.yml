@@ -45,6 +45,8 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       checkout_ref: ${{ github.event_name == 'push' && github.sha || needs.resolve-tag.outputs.commit }}
+      standard_only: ${{ github.ref == 'refs/heads/fix/attachment-keyboard' }}
+      resume_checkpoint: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[resume-v3]') && 'gecko-checkpoint-53093935343-standard-1798781035' || '' }}
 
   release:
     name: Prepare draft release
@@ -73,4 +75,4 @@ jobs:
           files: |
             dist/Reynard.ipa
             dist/Reynard-TrollStore.tipa
-            dist/Reynard-Jailbroken.ipa
+            ${{ github.ref != 'refs/heads/fix/attachment-keyboard' && 'dist/Reynard-Jailbroken.ipa' || '' }}

@@ -20,6 +20,8 @@ on:
     outputs:
       checkpoint:
         value: ${{ jobs.gecko.outputs.checkpoint }}
+      dist_ready:
+        value: ${{ jobs.gecko.outputs.dist_ready }}
 
 permissions:
   contents: read
@@ -33,6 +35,7 @@ jobs:
         shell: bash
     outputs:
       checkpoint: ${{ steps.checkpoint.outputs.key }}
+      dist_ready: ${{ steps.dist.outcome == 'success' }}
     env:
       SCCACHE_GHA_ENABLED: "true"
       SCCACHE_GHA_VERSION: ${{ inputs.variant }}
@@ -121,6 +124,18 @@ jobs:
           zstd -dc "$RUNNER_TEMP/gecko-checkpoint/firefox.tar.zst" | tar -xpf -
           rm -r "$RUNNER_TEMP/gecko-checkpoint"
 
+      - name: Reconfigure restored Gecko and bootstrap missing toolchains
+        if: ${{ inputs.checkpoint != '' }}
+        working-directory: engine/firefox
+        run: |
+          # Checkpoints preserve the object directory, but not ~/.mozbuild.
+          # Force configure to resolve the current runner's toolchains even
+          # when the restored configuration looks up to date.
+          ./mach configure
+          test -x "$HOME/.mozbuild/cbindgen/cbindgen"
+          test -x "$HOME/.mozbuild/clang/bin/clang"
+          test -x "$HOME/.mozbuild/clang/bin/clang++"
+
       - name: Compile Gecko
         id: compile
         env:
@@ -155,6 +170,7 @@ jobs:
             engine/firefox/toolkit/mozapps/extensions/default-theme
 
       - name: Save Gecko dist
+        id: dist
         if: ${{ steps.compile.outputs.timed_out != 'true' }}
         uses: actions/cache/save@v4
         with:

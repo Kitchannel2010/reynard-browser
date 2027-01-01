@@ -11,6 +11,14 @@ on:
         description: Build nightly version
         default: false
         type: boolean
+      resume_checkpoint:
+        description: Existing standard Gecko checkpoint
+        default: ''
+        type: string
+      standard_only:
+        description: Skip the jailbroken no-jemalloc variant
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -22,6 +30,7 @@ jobs:
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
       variant: standard
+      checkpoint: ${{ inputs.resume_checkpoint }}
 
   gecko-standard-2:
     name: Build Gecko (2/3)
@@ -46,6 +55,7 @@ jobs:
 
   gecko-nojemalloc-1:
     name: Build Gecko (no jemalloc) (1/3)
+    if: ${{ !inputs.standard_only }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
@@ -75,7 +85,11 @@ jobs:
   app-standard:
     name: Package Reynard.ipa and Reynard-TrollStore.tipa
     needs: [gecko-standard-1, gecko-standard-2, gecko-standard-3]
-    if: ${{ !cancelled() && !failure() }}
+    if: >-
+      ${{ !cancelled() && !failure() &&
+        (needs.gecko-standard-1.outputs.dist_ready == 'true' ||
+         needs.gecko-standard-2.outputs.dist_ready == 'true' ||
+         needs.gecko-standard-3.outputs.dist_ready == 'true') }}
     uses: ./.github/workflows/build-app.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
@@ -85,7 +99,11 @@ jobs:
   app-nojemalloc:
     name: Package Reynard-Jailbroken.ipa
     needs: [gecko-nojemalloc-1, gecko-nojemalloc-2, gecko-nojemalloc-3]
-    if: ${{ !cancelled() && !failure() }}
+    if: >-
+      ${{ !inputs.standard_only && !cancelled() && !failure() &&
+        (needs.gecko-nojemalloc-1.outputs.dist_ready == 'true' ||
+         needs.gecko-nojemalloc-2.outputs.dist_ready == 'true' ||
+         needs.gecko-nojemalloc-3.outputs.dist_ready == 'true') }}
     uses: ./.github/workflows/build-app.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
