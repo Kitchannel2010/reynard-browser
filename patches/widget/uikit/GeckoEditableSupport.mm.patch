@@ -1901,17 +1901,17 @@ index 000000000000..b62cb095bdb2
 +}
 +
 +- (void)dismissSoftwareKeyboard {
-+  if (RefPtr<widget::TextInputHandler> handler = [self textHandler]) {
-+    [self unmarkText];
-+
-+    NativeTextInputRequest request;
-+    request.mQuery = NativeTextInputQuery::BlurFocusedInput;
-+    NativeTextInputReply reply;
-+    handler->QueryNativeTextInput(request, reply);
-+  }
-+
++  // Dismissing the software keyboard must not blur the focused DOM element.
++  // Keep the responder for hardware input and page focus-dependent UI.
++  // nsWindow already set mSoftwareKeyboardSuppressed before calling us.
++  [self unmarkText];
 +  [self cancelResponderBlur];
-+  [self resignFirstResponder];
++
++  if ([self isFirstResponder]) {
++    // inputView now returns the zero-sized hidden input view. An explicit
++    // tap on the editable field can authorize the system keyboard again.
++    [self reloadInputViews];
++  }
 +}
 +
 +- (void)keyboardDidRequestDismissal:(NSNotification*)aNotification {
