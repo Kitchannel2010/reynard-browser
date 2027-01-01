@@ -61,6 +61,7 @@ final class ContentView: UIView {
     private var contentBottomInset: CGFloat = 0
     private var webContentBottomOffset: CGFloat = 0
     private var focusedInputOffset: CGFloat = 0
+    private var keyboardViewportBottomLimit: CGFloat?
     private var transitionTransform: CGAffineTransform = .identity
     private var keyboardLayoutTask: Task<Void, Never>?
     
@@ -364,7 +365,10 @@ final class ContentView: UIView {
     
     private func updateContentBottomInset() {
         let constraintOffset = layoutState.mode == .standard ? 0 : focusedInputOffset
-        webContentBottomConstraint?.constant = webContentBottomOffset - constraintOffset
+        let normalBottom = webContentBottomOffset - constraintOffset
+        webContentBottomConstraint?.constant = keyboardViewportBottomLimit.map {
+            min(normalBottom, $0)
+        } ?? normalBottom
     }
     
     private var focusedInputTransform: CGAffineTransform {
@@ -383,6 +387,7 @@ final class ContentView: UIView {
     func updateFocusedInputRelocation(
         above keyboardFrame: CGRect?,
         bottomInset: CGFloat = 0,
+        resizeViewport: Bool = false,
         animationDuration: TimeInterval,
         animationOptions: UIView.AnimationOptions
     ) {
@@ -395,6 +400,39 @@ final class ContentView: UIView {
         }
         
         keyboardLayoutTask?.cancel()
+        keyboardLayoutTask = nil
+
+        if resizeViewport, let host = superview {
+            // A docked iPad keyboard reduces the actual visible web viewport.
+            // Do not wait for an asynchronous DOM geometry query to resize it.
+            let bottom = min(host.bounds.maxY, keyboardFrame.minY - bottomInset)
+            let limit = bottom - host.bounds.maxY
+            let changed = keyboardViewportBottomLimit != limit || focusedInputOffset != 0
+            keyboardViewportBottomLimit = limit
+            focusedInputOffset = 0
+            if changed {
+                updateLayoutOffsets()
+                animateLayout(duration: animationDuration, options: animationOptions)
+            }
+
+            keyboardLayoutTask = Task { @MainActor [weak self] in
+                // Allow Gecko to receive the resized viewport before checking
+                // ordinary inputs in scrolling documents and nested containers.
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled, let self,
+                      self.session === session, self.isDisplaying(session: session),
+                      self.keyboardViewportBottomLimit == limit else { return }
+                _ = await session.focusedInputMetrics(ensureVisible: true)
+            }
+            return
+        }
+
+        if keyboardViewportBottomLimit != nil {
+            keyboardViewportBottomLimit = nil
+            updateLayoutOffsets()
+            animateLayout(duration: animationDuration, options: animationOptions)
+        }
+
         keyboardLayoutTask = Task { @MainActor [weak self] in
             let metrics = await session.focusedInputMetrics()
             guard !Task.isCancelled, let self else { return }
@@ -451,8 +489,9 @@ final class ContentView: UIView {
     ) {
         keyboardLayoutTask?.cancel()
         keyboardLayoutTask = nil
-        guard focusedInputOffset != 0 else { return }
+        guard focusedInputOffset != 0 || keyboardViewportBottomLimit != nil else { return }
         
+        keyboardViewportBottomLimit = nil
         focusedInputOffset = 0
         updateLayoutOffsets()
         animateLayout(duration: animationDuration, options: animationOptions)

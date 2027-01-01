@@ -35,7 +35,7 @@ index 588071279542..c51949ce496c 100644
 +        this._fillCredentials(aData);
 +        return;
 +      case "GeckoView:GetFocusedInputMetrics":
-+        this._getFocusedInputMetrics(aCallback);
++        this._getFocusedInputMetrics(aData, aCallback);
 +        return;
 +    }
 +
@@ -72,9 +72,9 @@ index 588071279542..c51949ce496c 100644
 +      });
 +  }
 +
-+  async _getFocusedInputMetrics(aCallback) {
++  async _getFocusedInputMetrics(aData, aCallback) {
 +    try {
-+      if (this.window.windowUtils.isMozAfterPaintPending) {
++      if (!aData?.ensureVisible && this.window.windowUtils.isMozAfterPaintPending) {
 +        await new Promise(resolve => {
 +          this.window.addEventListener("MozAfterPaint", resolve, {
 +            capture: true,
@@ -88,7 +88,7 @@ index 588071279542..c51949ce496c 100644
 +        return;
 +      }
 +      const actor = focusedContext.currentWindowGlobal?.getActor("GeckoViewContent");
-+      aCallback.onSuccess(actor ? await actor.sendQuery("GetFocusedInputMetrics") : null);
++      aCallback.onSuccess(actor ? await actor.sendQuery("GetFocusedInputMetrics", aData) : null);
 +    } catch (error) {
 +      aCallback.onError(`Cannot get focused input metrics, error: ${error}`);
 +    }

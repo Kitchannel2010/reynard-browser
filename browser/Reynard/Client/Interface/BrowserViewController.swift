@@ -15,6 +15,7 @@ final class BrowserViewController: UIViewController {
         static let keyboardAnimationDuration: TimeInterval = 0.25
         static let keyboardAnimationCurve: UInt = 7
         static let floatingKeyboardWidthRatio: CGFloat = 0.8
+        static let minimumDockedSoftwareKeyboardHeight: CGFloat = 100
     }
     
     private struct KeyboardAnimation {
@@ -926,6 +927,12 @@ final class BrowserViewController: UIViewController {
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(keyboardFrameWillChange(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(keyboardWillHide(_:)),
             name: UIResponder.keyboardWillHideNotification,
             object: nil
@@ -1138,19 +1145,25 @@ final class BrowserViewController: UIViewController {
         }
         
         let keyboardFrame = view.convert(frameValue.cgRectValue, from: screen.coordinateSpace)
-        let keyboardOverlap = max(0, view.bounds.maxY - keyboardFrame.minY)
+        let intersection = view.bounds.intersection(keyboardFrame)
+        let keyboardOverlap = intersection.isNull ? 0 : intersection.height
         let keyboardInset = max(0, keyboardOverlap - view.safeAreaInsets.bottom)
         
-        let spansWindow = view.bounds.width > 0
-        && keyboardFrame.width >= view.bounds.width * UX.floatingKeyboardWidthRatio
+        let spansWindow = view.bounds.width > 0 && !intersection.isNull
+        && intersection.width >= view.bounds.width * UX.floatingKeyboardWidthRatio
         let sitsFlushWithBottom = keyboardFrame.maxY >= view.bounds.maxY - 8
-        let isDockedKeyboard = spansWindow && sitsFlushWithBottom
-        let isFloatingKeyboard = browserLayout.interfaceIdiom == .pad && !isDockedKeyboard
+        let isDockedKeyboard = spansWindow && sitsFlushWithBottom && keyboardOverlap > 0
+        let isPad = browserLayout.interfaceIdiom == .pad
+        let isFloatingKeyboard = isPad && !isDockedKeyboard
+        // The hardware-keyboard mode flag can lag a software keyboard transition.
+        // A substantial docked keyboard occupying the window takes precedence.
+        let hasDockedSoftwareKeyboard = isDockedKeyboard
+        && keyboardOverlap >= UX.minimumDockedSoftwareKeyboardHeight
         
         let shouldAdjustForKeyboard = keyboardInset > 0
         && !isFloatingKeyboard
         && !tabOverview.isPresented
-        && !isHardwareKeyboardMode
+        && (!isHardwareKeyboardMode || hasDockedSoftwareKeyboard)
         
         let isPresentingOverContent = presentedControllerInHierarchy.map { !$0.isBeingDismissed } ?? false
         let shouldRelocateInput = shouldAdjustForKeyboard
@@ -1178,7 +1191,8 @@ final class BrowserViewController: UIViewController {
         contentView.updateFocusedInputRelocation(
             above: shouldRelocateInput ? keyboardFrame : nil,
             bottomInset: browserChrome.isShowingKeyboardDismissal ? ActionBarStyle.compact.height : 0,
-            animationDuration: animation.duration,
+            resizeViewport: isPad && hasDockedSoftwareKeyboard,
+            animationDuration: notification.name == UIResponder.keyboardDidChangeFrameNotification ? 0 : animation.duration,
             animationOptions: animation.curve
         )
     }

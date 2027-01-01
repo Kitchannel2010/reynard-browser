@@ -47,13 +47,13 @@ index 9ca6e15bed3e..7fbd777e2d62 100644
 +    // New events (isn't Gecko's default)
 +    switch (name) {
 +      case "GetFocusedInputMetrics":
-+        return this.getFocusedInputMetrics();
++        return this.getFocusedInputMetrics(message.data?.ensureVisible === true);
 +    }
 +
      switch (name) {
        case "GeckoView:DOMFullscreenEntered": {
          const windowUtils = this.contentWindow?.windowUtils;
-@@ -199,6 +236,82 @@ export class GeckoViewContentChild extends GeckoViewActorChild {
+@@ -199,6 +236,95 @@ export class GeckoViewContentChild extends GeckoViewActorChild {
      return false;
    }
  
@@ -77,7 +77,7 @@ index 9ca6e15bed3e..7fbd777e2d62 100644
 +    return bounds;
 +  }
 +
-+  async getFocusedInputMetrics() {
++  async getFocusedInputMetrics(ensureVisible = false) {
 +    const { contentWindow } = this;
 +    if (contentWindow) {
 +      await new contentWindow.Promise(resolve => {
@@ -104,6 +104,19 @@ index 9ca6e15bed3e..7fbd777e2d62 100644
 +    const viewportHeight = win.visualViewport?.height || win.innerHeight;
 +    if (!viewportHeight || viewportHeight <= 0) {
 +      return null;
++    }
++
++    if (ensureVisible) {
++      const visualTop = win.visualViewport?.offsetTop || 0;
++      const rect = focusedElement.getBoundingClientRect();
++      const visualBottom = visualTop + viewportHeight;
++      if (rect.top < visualTop || rect.bottom > visualBottom) {
++        focusedElement.scrollIntoView({
++          block: "nearest",
++          inline: "nearest",
++          behavior: "instant",
++        });
++      }
 +    }
 +
 +    const bounds = this.getFocusedInputBounds(focusedElement, viewportHeight);

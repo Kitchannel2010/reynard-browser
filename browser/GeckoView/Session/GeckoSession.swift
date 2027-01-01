@@ -572,8 +572,11 @@ public class GeckoSession {
         window?.dismissSoftwareKeyboard()
     }
     
-    public func focusedInputMetrics() async -> (bottomRatio: CGFloat, caretTop: CGFloat?)? {
-        let response = try? await dispatcher.query(type: "GeckoView:GetFocusedInputMetrics")
+    public func focusedInputMetrics(ensureVisible: Bool = false) async -> (bottomRatio: CGFloat, caretTop: CGFloat?)? {
+        let response = try? await dispatcher.query(
+            type: "GeckoView:GetFocusedInputMetrics",
+            message: ["ensureVisible": ensureVisible]
+        )
         guard let values = response as? [AnyHashable: Any],
               let bottomRatio = PayloadValue.cgFloat(values["bottomRatio"]),
               let engineView else {
